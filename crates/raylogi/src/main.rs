@@ -14,6 +14,7 @@ use openlogi_core::hid::{BacklightChange, DeviceRoute, SmartShiftMode, WriteErro
 use serde::Serialize;
 
 mod address;
+mod keep;
 mod report;
 mod settings;
 
@@ -88,6 +89,30 @@ enum Command {
     },
     /// Change the keyboard backlight; exactly one change per run.
     Backlight(BacklightArgs),
+    /// List the Bluetooth and wired devices connected now, with the OS node
+    /// that carries each; a new node means the device reconnected. Talks to
+    /// no device.
+    Presence,
+    /// Put remembered mouse settings back, all on one connection.
+    Restore {
+        #[command(flatten)]
+        device: DeviceArg,
+        /// DPI (the nearest supported value is used).
+        #[arg(long)]
+        dpi: Option<u16>,
+        /// Ratchet (clicky) or free-spin.
+        #[arg(long, value_enum)]
+        mode: Option<WheelMode>,
+        /// Whether a fast flick releases the ratchet.
+        #[arg(long, value_enum)]
+        smartshift: Option<Switch>,
+        /// Speed that releases the ratchet, in quarter turns per second.
+        #[arg(long)]
+        threshold: Option<u8>,
+        /// Natural (inverted) scrolling.
+        #[arg(long, value_enum)]
+        scroll_inverted: Option<Switch>,
+    },
     /// Diagnostic: time backlight reads on one held channel against reads
     /// that each open a fresh one, to tell a slow link from a slow open.
     #[command(hide = true)]
@@ -224,6 +249,22 @@ async fn main() -> ExitCode {
             })
             .await,
         ),
+        Command::Presence => render(&presence().await),
+        Command::Restore {
+            device,
+            dpi,
+            mode,
+            smartshift,
+            threshold,
+            scroll_inverted,
+        } => {
+            let wheel = WheelArgs {
+                mode,
+                smartshift,
+                threshold,
+            };
+            render(&restore(&device, dpi, wheel, scroll_inverted).await)
+        }
         Command::Latency {
             device,
             rounds,
@@ -328,6 +369,62 @@ fn write_error_code(error: &WriteError) -> &'static str {
     }
 }
 
+/// The wheel options `wheel` and `restore` share.
+struct WheelArgs {
+    mode: Option<WheelMode>,
+    smartshift: Option<Switch>,
+    threshold: Option<u8>,
+}
+
+impl WheelArgs {
+    /// The change these options ask for; `None` when they ask for nothing.
+    fn change(&self) -> Result<Option<WheelChange>, settings::InvalidThreshold> {
+        if self.mode.is_none() && self.smartshift.is_none() && self.threshold.is_none() {
+            return Ok(None);
+        }
+        WheelChange::new(
+            self.mode.map(SmartShiftMode::from),
+            self.smartshift.map(Switch::is_on),
+            self.threshold,
+        )
+        .map(Some)
+    }
+}
+
+async fn restore(
+    device: &DeviceArg,
+    dpi: Option<u16>,
+    wheel: WheelArgs,
+    scroll_inverted: Option<Switch>,
+) -> Envelope<keep::Restored> {
+    let wheel = match wheel.change() {
+        Ok(wheel) => wheel,
+        Err(error) => return Envelope::error("invalid_value", error.to_string()),
+    };
+    let restore = keep::Restore {
+        dpi,
+        wheel,
+        scroll_inverted: scroll_inverted.map(Switch::is_on),
+    };
+    on_device(device, |route| async move {
+        keep::restore(&route, restore).await
+    })
+    .await
+}
+
+async fn presence() -> Envelope<Vec<keep::Presence>> {
+    if !openlogi_hid::permissions::has_access() {
+        return Envelope::error(
+            "input_monitoring_denied",
+            "macOS Input Monitoring is not granted to this process".to_string(),
+        );
+    }
+    match keep::presences().await {
+        Ok(presences) => Envelope::ok(presences),
+        Err(error) => Envelope::error(write_error_code(&error), error.to_string()),
+    }
+}
+
 async fn permission(request: bool) -> Envelope<PermissionReport> {
     if request && !openlogi_hid::permissions::has_access() {
         // `request_access` blocks until the user answers the macOS prompt.
@@ -346,7 +443,7 @@ async fn permission(request: bool) -> Envelope<PermissionReport> {
 mod tests {
     use clap::{CommandFactory, Parser};
 
-    use super::{Cli, Command};
+    use super::{Cli, Command, Switch, WheelArgs, WheelMode};
 
     #[test]
     fn command_tree_is_well_formed() {
@@ -369,5 +466,29 @@ mod tests {
     fn a_bare_invocation_is_refused() {
         // The extension always names a command; a bare run must not touch hardware.
         Cli::try_parse_from(["raylogi"]).expect_err("a bare invocation must be refused");
+    }
+
+    #[test]
+    fn a_restore_without_wheel_options_leaves_the_wheel_alone() {
+        let none = WheelArgs {
+            mode: None,
+            smartshift: None,
+            threshold: None,
+        };
+        assert!(none.change().expect("nothing to refuse").is_none());
+
+        let some = WheelArgs {
+            mode: Some(WheelMode::Free),
+            smartshift: Some(Switch::On),
+            threshold: Some(16),
+        };
+        assert!(some.change().expect("valid change").is_some());
+
+        let bad = WheelArgs {
+            mode: None,
+            smartshift: None,
+            threshold: Some(1),
+        };
+        bad.change().expect_err("below the floor");
     }
 }

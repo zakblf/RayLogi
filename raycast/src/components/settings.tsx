@@ -6,6 +6,8 @@ import {
   type BacklightSetting,
   cachedSettings,
   type Device,
+  keepSettings,
+  type KeptSettings,
   measureLatency,
   readSettings,
   rememberSettings,
@@ -47,7 +49,11 @@ export function DeviceSettings({ device }: { device: Device }) {
    * once the device accepted it, so nothing needs re-reading. A failed write
    * puts the previous value back.
    */
-  async function change(expected: (settings: SettingsReport) => SettingsReport, write: () => Promise<unknown>) {
+  async function change(
+    expected: (settings: SettingsReport) => SettingsReport,
+    write: () => Promise<unknown>,
+    keep?: KeptSettings,
+  ) {
     try {
       await mutate(write(), {
         optimisticUpdate: (current) => {
@@ -58,6 +64,8 @@ export function DeviceSettings({ device }: { device: Device }) {
         },
         shouldRevalidateAfter: false,
       });
+      // Mouse settings vanish when it powers off; Keep My Settings puts these back.
+      if (keep) keepSettings(address, keep);
     } catch (error) {
       if (data) rememberSettings(address, data);
       await showFailureToast(error, { title: "Couldn't change the setting" });
@@ -134,7 +142,11 @@ export function DeviceSettings({ device }: { device: Device }) {
 interface SectionProps {
   settings: SettingsReport;
   address: string;
-  change: (expected: (settings: SettingsReport) => SettingsReport, write: () => Promise<unknown>) => Promise<void>;
+  change: (
+    expected: (settings: SettingsReport) => SettingsReport,
+    write: () => Promise<unknown>,
+    keep?: KeptSettings,
+  ) => Promise<void>;
   refresh: React.ReactElement;
 }
 
@@ -162,6 +174,7 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                       change(
                         (s) => ({ ...s, dpi: s.dpi && { ...s.dpi, current: value } }),
                         () => setDpi(address, value),
+                        { dpi: value },
                       )
                     }
                   />
@@ -188,6 +201,7 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                     return change(
                       (s) => ({ ...s, wheel: s.wheel && { ...s.wheel, mode } }),
                       () => setWheel(address, { mode }),
+                      { mode },
                     );
                   }}
                 />
@@ -217,6 +231,7 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                         },
                       }),
                       () => setWheel(address, { smartshift: on ? "on" : "off" }),
+                      { smartshift: on },
                     );
                   }}
                 />
@@ -230,6 +245,7 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                         change(
                           (s) => ({ ...s, wheel: s.wheel && { ...s.wheel, smartshift: true, threshold } }),
                           () => setWheel(address, { threshold }),
+                          { smartshift: true, threshold },
                         )
                       }
                     />
@@ -255,6 +271,7 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                   change(
                     (s) => ({ ...s, scroll: { inverted: !scroll.inverted } }),
                     () => setScrollInverted(address, scroll.inverted ? "off" : "on"),
+                    { scrollInverted: !scroll.inverted },
                   )
                 }
               />

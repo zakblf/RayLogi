@@ -237,7 +237,8 @@ impl WheelChange {
         })
     }
 
-    fn apply(self, mut status: SmartShiftStatus) -> SmartShiftStatus {
+    /// `status` with this change applied.
+    pub fn apply(self, mut status: SmartShiftStatus) -> SmartShiftStatus {
         if let Some(mode) = self.mode {
             status.mode = mode;
         }

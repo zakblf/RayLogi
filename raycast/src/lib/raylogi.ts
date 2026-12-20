@@ -150,6 +150,38 @@ export function cachedDevices(): DevicesReport | undefined {
   return raw ? (JSON.parse(raw) as DevicesReport) : undefined;
 }
 
+/** A directly connected device and the OS node that carries it now. */
+export interface Presence {
+  device: string;
+  /** Changes whenever the device disconnects and connects again. */
+  node: string;
+}
+
+/** The Bluetooth and wired devices connected now; wakes no device. */
+export function listPresence(): Promise<Presence[]> {
+  return run(["presence"]);
+}
+
+/** Mouse settings the user chose, to put back after the mouse powers off. */
+export interface KeptSettings {
+  dpi?: number;
+  mode?: WheelSetting["mode"];
+  smartshift?: boolean;
+  threshold?: number;
+  scrollInverted?: boolean;
+}
+
+/** Write `kept` back to `device` in one pass. */
+export function restoreSettings(device: string, kept: KeptSettings): Promise<unknown> {
+  const args = ["restore", "--device", device];
+  if (kept.dpi !== undefined) args.push("--dpi", String(kept.dpi));
+  if (kept.mode) args.push("--mode", kept.mode);
+  if (kept.smartshift !== undefined) args.push("--smartshift", kept.smartshift ? "on" : "off");
+  if (kept.threshold !== undefined) args.push("--threshold", String(kept.threshold));
+  if (kept.scrollInverted !== undefined) args.push("--scroll-inverted", kept.scrollInverted ? "on" : "off");
+  return run(args);
+}
+
 /** Development diagnostic: backlight read times on a held channel vs fresh opens. */
 export function measureLatency(device: string): Promise<{ held_ms: number[]; fresh_ms: number[] }> {
   return run(["latency", "--device", device]);
@@ -171,6 +203,21 @@ export function cachedSettings(device: string): SettingsReport | undefined {
 /** Remember settings the screen now shows after a change. */
 export function rememberSettings(device: string, settings: SettingsReport) {
   cache.set(settingsKey(device), JSON.stringify(settings));
+}
+
+/** The mouse settings remembered for `device`, if any. */
+export function keptSettings(device: string): KeptSettings | undefined {
+  const raw = cache.get(keptKey(device));
+  return raw ? (JSON.parse(raw) as KeptSettings) : undefined;
+}
+
+/** Remember `change` on top of what `device` already keeps. */
+export function keepSettings(device: string, change: KeptSettings) {
+  cache.set(keptKey(device), JSON.stringify({ ...keptSettings(device), ...change }));
+}
+
+function keptKey(device: string): string {
+  return `kept:${device}`;
 }
 
 function settingsKey(device: string): string {

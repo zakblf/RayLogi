@@ -26,6 +26,14 @@
       "subtitle": "RayLogi",
       "description": "Turn your Logitech keyboard's backlight on or off. Assign it a hotkey.",
       "mode": "no-view"
+    },
+    {
+      "name": "keep-settings",
+      "title": "Keep My Settings",
+      "subtitle": "RayLogi",
+      "description": "Put your mouse's DPI, wheel and scroll settings back each time it turns back on. Runs in the background once opened.",
+      "mode": "no-view",
+      "interval": "1m"
     }
   ],
   "preferences": [

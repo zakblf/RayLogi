@@ -8,9 +8,13 @@ over Bolt, Unifying, Bluetooth and USB.
 |---|---|
 | Logitech Devices | Lists your devices with their connection and battery. Open a device to change its DPI, SmartShift, scroll direction, backlight or Fn lock. |
 | Toggle Keyboard Backlight | Turns your keyboard backlight on or off — give it a hotkey. |
+| Keep My Settings | Puts your mouse's DPI, wheel and scroll settings back each time it turns back on. Runs in the background once opened. |
 
-Mouse settings (DPI, SmartShift, scroll direction) live in the mouse's memory
-until it powers off; keyboard backlight and Fn lock stay set.
+A mouse keeps DPI, SmartShift and scroll direction only until it powers off;
+keyboard backlight and Fn lock stay set on their own. Keep My Settings checks
+the macOS device list every minute — which wakes no device — and writes the
+settings you chose only when a mouse has reconnected. It covers Bluetooth and
+USB devices; a device behind a Bolt or Unifying receiver is not followed yet.
 
 ## How it works
 

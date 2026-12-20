@@ -1,4 +1,4 @@
-import { Action, ActionPanel, Color, Icon, Keyboard, List } from "@raycast/api";
+import { Action, ActionPanel, Cache, Color, Icon, Keyboard, launchCommand, LaunchType, List } from "@raycast/api";
 import { showFailureToast, useCachedPromise } from "@raycast/utils";
 import { useEffect, useState } from "react";
 import { PermissionEmptyView } from "./components/permission";
@@ -15,8 +15,12 @@ import {
 } from "./lib/format";
 import { cachedSettings, type Device, type DevicesReport, listDevices, readSettings } from "./lib/raylogi";
 
+const cache = new Cache();
+const KEEP_OFFERED_KEY = "keep:offered";
+
 export default function Command() {
   const [showingDetail, setShowingDetail] = useState(false);
+  const [keepOffered, setKeepOffered] = useState(() => cache.has(KEEP_OFFERED_KEY));
   // The cached list shows at once; the fresh read (a few seconds over
   // Bluetooth) replaces it when it lands.
   const { data, isLoading, revalidate, error } = useCachedPromise(listDevices, [], {
@@ -58,6 +62,36 @@ export default function Command() {
           }
           actions={<ActionPanel>{refresh}</ActionPanel>}
         />
+      ) : null}
+      {!keepOffered && online.some((device) => device.capabilities?.pointer) ? (
+        <List.Section title="Suggestion">
+          <List.Item
+            icon={Icon.Pin}
+            title="Keep My Settings"
+            subtitle="Your mouse forgets its DPI and wheel settings when it turns off. Put them back automatically?"
+            actions={
+              <ActionPanel>
+                <Action
+                  title="Turn on"
+                  icon={Icon.Check}
+                  onAction={async () => {
+                    cache.set(KEEP_OFFERED_KEY, "on");
+                    setKeepOffered(true);
+                    await launchCommand({ name: "keep-settings", type: LaunchType.UserInitiated });
+                  }}
+                />
+                <Action
+                  title="Not Now"
+                  icon={Icon.XMarkCircle}
+                  onAction={() => {
+                    cache.set(KEEP_OFFERED_KEY, "declined");
+                    setKeepOffered(true);
+                  }}
+                />
+              </ActionPanel>
+            }
+          />
+        </List.Section>
       ) : null}
       <List.Section title="Connected">
         {online.map((device, index) => (
