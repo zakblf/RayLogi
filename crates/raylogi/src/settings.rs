@@ -310,15 +310,13 @@ pub async fn set_backlight(
     request: BacklightRequest,
 ) -> Result<BacklightSetting, WriteError> {
     let shared = openlogi_hid::host::open_shared(route).await?;
-    let change = match request {
-        BacklightRequest::Toggle => {
-            BacklightChange::Enabled(!openlogi_hid::get_backlight_on(&shared).await?.enabled)
+    match request {
+        BacklightRequest::Toggle => openlogi_hid::toggle_backlight_on(&shared).await,
+        BacklightRequest::Change(change) => {
+            openlogi_hid::update_backlight_on(&shared, change).await
         }
-        BacklightRequest::Change(change) => change,
-    };
-    openlogi_hid::update_backlight_on(&shared, change)
-        .await
-        .map(BacklightSetting::from)
+    }
+    .map(BacklightSetting::from)
 }
 
 #[cfg(test)]
