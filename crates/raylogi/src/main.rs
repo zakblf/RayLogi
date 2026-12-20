@@ -16,7 +16,13 @@ use report::{DevicesReport, Envelope, PermissionReport};
 
 /// RayLogi: drive Logitech HID++ devices from Raycast, one command at a time.
 #[derive(Debug, Parser)]
-#[command(name = "raylogi", version, about, long_about = None)]
+#[command(
+    name = "raylogi",
+    version,
+    about,
+    long_about = None,
+    after_help = "Logs go to stderr; set OPENLOGI_LOG (e.g. OPENLOGI_LOG=debug) to change the filter."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -67,12 +73,14 @@ fn render<T: serde::Serialize>(envelope: &Envelope<T>) -> (String, bool) {
 }
 
 async fn devices() -> Envelope<DevicesReport> {
-    let input_monitoring_granted = openlogi_hid::permissions::has_access();
+    if !openlogi_hid::permissions::has_access() {
+        // Without the grant every open is denied and enumeration only spends
+        // its repair retries (over a second) before finding nothing; answer
+        // at once so the extension can show its permission screen instead.
+        return Envelope::ok(DevicesReport::from_inventories(&[], false));
+    }
     match openlogi_hid::enumerate().await {
-        Ok(inventories) => Envelope::ok(DevicesReport::from_inventories(
-            &inventories,
-            input_monitoring_granted,
-        )),
+        Ok(inventories) => Envelope::ok(DevicesReport::from_inventories(&inventories, true)),
         Err(error) => Envelope::error("enumeration_failed", error.to_string()),
     }
 }
