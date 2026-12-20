@@ -6,8 +6,11 @@ over Bolt, Unifying, Bluetooth and USB.
 
 | Command | What it does |
 |---|---|
-| Logitech Devices | Lists your devices with their connection, battery and features. |
-| Logitech Battery | Shows the lowest battery in the menu bar (refreshed every 15 min). |
+| Logitech Devices | Lists your devices with their connection and battery. Open a device to change its DPI, SmartShift, scroll direction, backlight or Fn lock. |
+| Toggle Keyboard Backlight | Turns your keyboard backlight on or off — give it a hotkey. |
+
+Mouse settings (DPI, SmartShift, scroll direction) live in the mouse's memory
+until it powers off; keyboard backlight and Fn lock stay set.
 
 ## How it works
 

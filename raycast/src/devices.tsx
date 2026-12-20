@@ -2,6 +2,7 @@ import { Action, ActionPanel, Color, Icon, Keyboard, List } from "@raycast/api";
 import { showFailureToast, useCachedPromise } from "@raycast/utils";
 import { useState } from "react";
 import { PermissionEmptyView } from "./components/permission";
+import { DeviceSettings } from "./components/settings";
 import {
   batteryColor,
   batteryIcon,
@@ -113,19 +114,15 @@ function DeviceItem(props: {
       detail={<DeviceDetail device={device} />}
       actions={
         <ActionPanel>
+          {device.online && device.id ? (
+            <Action.Push title="Open Settings" icon={Icon.Gear} target={<DeviceSettings device={device} />} />
+          ) : null}
           <Action
             title={showingDetail ? "Hide Details" : "Show Details"}
             icon={Icon.Sidebar}
             onAction={props.onToggleDetail}
           />
           {props.refresh}
-          {device.id ? (
-            <Action.CopyToClipboard
-              title="Copy Device Address"
-              content={device.id}
-              shortcut={Keyboard.Shortcut.Common.Copy}
-            />
-          ) : null}
         </ActionPanel>
       }
     />

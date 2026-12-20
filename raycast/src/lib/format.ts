@@ -104,18 +104,6 @@ export function batteryStatusLabel(battery: Battery): string {
   }
 }
 
-/** Whether a battery needs the user's attention. */
-export function isBatteryLow(battery: Battery): boolean {
-  return !isCharging(battery) && (battery.level === "low" || battery.level === "critical");
-}
-
-/** The device whose battery is lowest, for the menu bar title. */
-export function lowestBattery(devices: Device[]): Device | undefined {
-  return devices
-    .filter((device) => device.online && device.battery?.percentage != null)
-    .sort((a, b) => (a.battery?.percentage ?? 0) - (b.battery?.percentage ?? 0))[0];
-}
-
 const CAPABILITY_LABELS: Record<string, string> = {
   pointer: "DPI",
   report_rate: "Report rate",

@@ -21,12 +21,11 @@
       "mode": "view"
     },
     {
-      "name": "battery",
-      "title": "Logitech Battery",
+      "name": "toggle-backlight",
+      "title": "Toggle Keyboard Backlight",
       "subtitle": "RayLogi",
-      "description": "Show your Logitech devices' battery in the menu bar.",
-      "mode": "menu-bar",
-      "interval": "15m"
+      "description": "Turn your Logitech keyboard's backlight on or off. Assign it a hotkey.",
+      "mode": "no-view"
     }
   ],
   "preferences": [

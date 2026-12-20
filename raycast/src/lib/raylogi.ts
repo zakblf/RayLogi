@@ -6,7 +6,7 @@
  * keep them in step with `SCHEMA_VERSION` there.
  */
 
-import { environment, getPreferenceValues } from "@raycast/api";
+import { Cache, environment, getPreferenceValues } from "@raycast/api";
 import { execFile } from "node:child_process";
 import { accessSync, chmodSync, constants } from "node:fs";
 import { join } from "node:path";
@@ -73,6 +73,42 @@ export interface DevicesReport {
   devices: Device[];
 }
 
+export interface DpiSetting {
+  current: number;
+  /** Every value the sensor accepts, ascending. */
+  values: number[];
+}
+
+export interface WheelSetting {
+  mode: "ratchet" | "free";
+  /** Whether a fast flick releases the ratchet into free-spin. */
+  smartshift: boolean;
+  /** Release speed in quarter turns per second; `null` while SmartShift is off. */
+  threshold: number | null;
+}
+
+export interface BacklightSetting {
+  enabled: boolean;
+  automatic: boolean;
+  level: number;
+  levels: number;
+  /** What may change beyond on/off. */
+  controls: ("automatic" | "level")[];
+}
+
+/** A device's live settings; `null` where the device lacks the feature. */
+export interface SettingsReport {
+  dpi: DpiSetting | null;
+  wheel: WheelSetting | null;
+  scroll: { inverted: boolean } | null;
+  fn_lock: boolean | null;
+  backlight: BacklightSetting | null;
+  /** Settings the device has but did not answer for. */
+  unreadable: string[];
+}
+
+export type Switch = "on" | "off";
+
 export interface PermissionReport {
   input_monitoring_granted: boolean;
 }
@@ -95,9 +131,60 @@ export class RaylogiError extends Error {
   }
 }
 
-/** List every Logitech device this Mac reaches. */
-export function listDevices(): Promise<DevicesReport> {
-  return run<DevicesReport>(["devices"]);
+const cache = new Cache();
+const DEVICES_KEY = "devices";
+
+/** List every Logitech device this Mac reaches, and remember the answer. */
+export async function listDevices(): Promise<DevicesReport> {
+  const report = await run<DevicesReport>(["devices"]);
+  cache.set(DEVICES_KEY, JSON.stringify(report));
+  return report;
+}
+
+/** The last device list any command read, without touching the devices. */
+export function cachedDevices(): DevicesReport | undefined {
+  const raw = cache.get(DEVICES_KEY);
+  return raw ? (JSON.parse(raw) as DevicesReport) : undefined;
+}
+
+/** Read every setting `device` offers. */
+export function readSettings(device: string): Promise<SettingsReport> {
+  return run<SettingsReport>(["settings", "--device", device]);
+}
+
+/** Set the DPI; the device uses the nearest value it supports. */
+export function setDpi(device: string, dpi: number): Promise<{ dpi: number }> {
+  return run(["dpi", "--device", device, "--set", String(dpi)]);
+}
+
+export function setWheel(
+  device: string,
+  change: { mode?: WheelSetting["mode"]; smartshift?: Switch; threshold?: number },
+): Promise<WheelSetting> {
+  const args = ["wheel", "--device", device];
+  if (change.mode) args.push("--mode", change.mode);
+  if (change.smartshift) args.push("--smartshift", change.smartshift);
+  if (change.threshold !== undefined) args.push("--threshold", String(change.threshold));
+  return run(args);
+}
+
+export function setScrollInverted(device: string, inverted: Switch): Promise<{ inverted: boolean }> {
+  return run(["scroll", "--device", device, "--inverted", inverted]);
+}
+
+export function setFnLock(device: string, on: Switch): Promise<{ fn_lock: boolean }> {
+  return run(["fn-lock", "--device", device, "--set", on]);
+}
+
+export type BacklightChange = { toggle: true } | { set: Switch } | { level: number } | { automatic: Switch };
+
+export function setBacklight(device: string, change: BacklightChange): Promise<BacklightSetting> {
+  const args = ["backlight", "--device", device];
+  if ("toggle" in change) args.push("--toggle");
+  else if ("set" in change) args.push("--set", change.set);
+  else if ("level" in change) args.push("--level", String(change.level));
+  else args.push("--automatic", change.automatic);
+  return run(args);
 }
 
 /** Ask macOS for Input Monitoring on Raycast's behalf, then report the grant. */
