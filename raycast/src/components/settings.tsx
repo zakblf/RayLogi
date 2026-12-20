@@ -1,10 +1,13 @@
-import { Action, ActionPanel, Color, Icon, Keyboard, List, showToast, Toast } from "@raycast/api";
+import { Action, ActionPanel, Color, Icon, Keyboard, List } from "@raycast/api";
 import { showFailureToast, useCachedPromise } from "@raycast/utils";
 import { kindIcon } from "../lib/format";
 import {
   type BacklightChange,
+  type BacklightSetting,
+  cachedSettings,
   type Device,
   readSettings,
+  rememberSettings,
   setBacklight,
   setDpi,
   setFnLock,
@@ -16,7 +19,10 @@ import {
 /** DPI steps offered in the menu, snapped by the mouse to what it supports. */
 const DPI_PRESETS = [400, 800, 1000, 1200, 1600, 2000, 2400, 3200, 4000, 6400, 8000];
 
-/** SmartShift release speeds, in quarter turns per second (16 is the factory default). */
+/** The factory SmartShift release speed, in quarter turns per second. */
+const DEFAULT_RELEASE = 16;
+
+/** SmartShift release speeds, in quarter turns per second. */
 const RELEASE_SPEEDS = [
   { threshold: 8, label: "Very easy (2 turns/s)" },
   { threshold: 12, label: "Easy (3 turns/s)" },
@@ -27,19 +33,32 @@ const RELEASE_SPEEDS = [
 
 export function DeviceSettings({ device }: { device: Device }) {
   const address = device.id ?? "";
+  // The last read shows at once; a fresh read replaces it a moment later.
   const { data, isLoading, revalidate, mutate } = useCachedPromise(readSettings, [address], {
     execute: device.id !== null,
+    initialData: device.id ? cachedSettings(device.id) : undefined,
+    keepPreviousData: true,
     failureToastOptions: { title: "Couldn't read the settings" },
   });
 
-  /** Run one change, show its outcome, then re-read so the list shows what the device holds. */
-  async function change(title: string, write: () => Promise<unknown>) {
-    const toast = await showToast({ style: Toast.Style.Animated, title });
+  /**
+   * Show the change at once, write it, and keep it: the write returns only
+   * once the device accepted it, so nothing needs re-reading. A failed write
+   * puts the previous value back.
+   */
+  async function change(expected: (settings: SettingsReport) => SettingsReport, write: () => Promise<unknown>) {
     try {
-      await mutate(write());
-      toast.style = Toast.Style.Success;
+      await mutate(write(), {
+        optimisticUpdate: (current) => {
+          if (!current) return current;
+          const next = expected(current);
+          rememberSettings(address, next);
+          return next;
+        },
+        shouldRevalidateAfter: false,
+      });
     } catch (error) {
-      toast.hide();
+      if (data) rememberSettings(address, data);
       await showFailureToast(error, { title: "Couldn't change the setting" });
     }
   }
@@ -93,7 +112,7 @@ export function DeviceSettings({ device }: { device: Device }) {
 interface SectionProps {
   settings: SettingsReport;
   address: string;
-  change: (title: string, write: () => Promise<unknown>) => Promise<void>;
+  change: (expected: (settings: SettingsReport) => SettingsReport, write: () => Promise<unknown>) => Promise<void>;
   refresh: React.ReactElement;
 }
 
@@ -117,7 +136,12 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                     key={value}
                     title={`${value} DPI`}
                     icon={value === dpi.current ? Icon.CheckCircle : Icon.Circle}
-                    onAction={() => change(`Setting ${value} DPI…`, () => setDpi(address, value))}
+                    onAction={() =>
+                      change(
+                        (s) => ({ ...s, dpi: s.dpi && { ...s.dpi, current: value } }),
+                        () => setDpi(address, value),
+                      )
+                    }
                   />
                 ))}
               </ActionPanel.Submenu>
@@ -137,11 +161,13 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                 <Action
                   title={wheel.mode === "ratchet" ? "Switch to Free Spin" : "Switch to Ratchet"}
                   icon={Icon.Switch}
-                  onAction={() =>
-                    change("Changing the wheel…", () =>
-                      setWheel(address, { mode: wheel.mode === "ratchet" ? "free" : "ratchet" }),
-                    )
-                  }
+                  onAction={() => {
+                    const mode = wheel.mode === "ratchet" ? "free" : "ratchet";
+                    return change(
+                      (s) => ({ ...s, wheel: s.wheel && { ...s.wheel, mode } }),
+                      () => setWheel(address, { mode }),
+                    );
+                  }}
                 />
                 {refresh}
               </ActionPanel>
@@ -157,11 +183,20 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                 <Action
                   title={wheel.smartshift ? "Turn SmartShift off" : "Turn SmartShift on"}
                   icon={Icon.Switch}
-                  onAction={() =>
-                    change("Changing SmartShift…", () =>
-                      setWheel(address, { smartshift: wheel.smartshift ? "off" : "on" }),
-                    )
-                  }
+                  onAction={() => {
+                    const on = !wheel.smartshift;
+                    return change(
+                      (s) => ({
+                        ...s,
+                        wheel: s.wheel && {
+                          ...s.wheel,
+                          smartshift: on,
+                          threshold: on ? (s.wheel.threshold ?? DEFAULT_RELEASE) : null,
+                        },
+                      }),
+                      () => setWheel(address, { smartshift: on ? "on" : "off" }),
+                    );
+                  }}
                 />
                 <ActionPanel.Submenu title="Release Speed…" icon={Icon.Gauge}>
                   {RELEASE_SPEEDS.map(({ threshold, label }) => (
@@ -169,7 +204,12 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                       key={threshold}
                       title={label}
                       icon={threshold === wheel.threshold ? Icon.CheckCircle : Icon.Circle}
-                      onAction={() => change("Changing SmartShift…", () => setWheel(address, { threshold }))}
+                      onAction={() =>
+                        change(
+                          (s) => ({ ...s, wheel: s.wheel && { ...s.wheel, smartshift: true, threshold } }),
+                          () => setWheel(address, { threshold }),
+                        )
+                      }
                     />
                   ))}
                 </ActionPanel.Submenu>
@@ -190,8 +230,9 @@ function PointerSection({ settings, address, change, refresh }: SectionProps) {
                 title={scroll.inverted ? "Use Standard Scrolling" : "Use Natural Scrolling"}
                 icon={Icon.Switch}
                 onAction={() =>
-                  change("Changing the scroll direction…", () =>
-                    setScrollInverted(address, scroll.inverted ? "off" : "on"),
+                  change(
+                    (s) => ({ ...s, scroll: { inverted: !scroll.inverted } }),
+                    () => setScrollInverted(address, scroll.inverted ? "off" : "on"),
                   )
                 }
               />
@@ -209,7 +250,11 @@ function KeyboardSection({ settings, address, change, refresh }: SectionProps) {
   if (!backlight && fn_lock === null) {
     return null;
   }
-  const backlightChange = (title: string, value: BacklightChange) => change(title, () => setBacklight(address, value));
+  const backlightChange = (expected: Partial<BacklightSetting>, value: BacklightChange) =>
+    change(
+      (s) => ({ ...s, backlight: s.backlight && { ...s.backlight, ...expected } }),
+      () => setBacklight(address, value),
+    );
   return (
     <List.Section title="Keyboard">
       {backlight ? (
@@ -224,7 +269,9 @@ function KeyboardSection({ settings, address, change, refresh }: SectionProps) {
                 <Action
                   title={backlight.enabled ? "Turn Backlight off" : "Turn Backlight on"}
                   icon={Icon.Switch}
-                  onAction={() => backlightChange("Changing the backlight…", { set: backlight.enabled ? "off" : "on" })}
+                  onAction={() =>
+                    backlightChange({ enabled: !backlight.enabled }, { set: backlight.enabled ? "off" : "on" })
+                  }
                 />
                 {backlight.controls.includes("level") && backlight.levels > 2 ? (
                   <ActionPanel.Submenu title="Brightness…" icon={Icon.Sun}>
@@ -234,7 +281,7 @@ function KeyboardSection({ settings, address, change, refresh }: SectionProps) {
                         key={level}
                         title={`Level ${level} of ${backlight.levels - 1}`}
                         icon={!backlight.automatic && level === backlight.level ? Icon.CheckCircle : Icon.Circle}
-                        onAction={() => backlightChange("Changing the brightness…", { level })}
+                        onAction={() => backlightChange({ enabled: true, automatic: false, level }, { level })}
                       />
                     ))}
                   </ActionPanel.Submenu>
@@ -244,7 +291,10 @@ function KeyboardSection({ settings, address, change, refresh }: SectionProps) {
                     title={backlight.automatic ? "Turn Automatic Brightness off" : "Turn Automatic Brightness on"}
                     icon={Icon.Wand}
                     onAction={() =>
-                      backlightChange("Changing the brightness…", { automatic: backlight.automatic ? "off" : "on" })
+                      backlightChange(
+                        { automatic: !backlight.automatic },
+                        { automatic: backlight.automatic ? "off" : "on" },
+                      )
                     }
                   />
                 ) : null}
@@ -265,7 +315,12 @@ function KeyboardSection({ settings, address, change, refresh }: SectionProps) {
               <Action
                 title={fn_lock ? "Turn Fn Lock off" : "Turn Fn Lock on"}
                 icon={Icon.Switch}
-                onAction={() => change("Changing Fn lock…", () => setFnLock(address, fn_lock ? "off" : "on"))}
+                onAction={() =>
+                  change(
+                    (s) => ({ ...s, fn_lock: !fn_lock }),
+                    () => setFnLock(address, fn_lock ? "off" : "on"),
+                  )
+                }
               />
               {refresh}
             </ActionPanel>
@@ -293,7 +348,7 @@ function releaseLabel(threshold: number | null): string {
   return threshold === null ? "On" : `Releases at ${threshold / 4} turns/s`;
 }
 
-function backlightLabel(backlight: SettingsReport["backlight"] & object): string {
+function backlightLabel(backlight: BacklightSetting): string {
   if (!backlight.enabled) return "Off";
   if (backlight.automatic) return "Automatic brightness";
   return backlight.levels > 2 ? `Level ${backlight.level} of ${backlight.levels - 1}` : "On";

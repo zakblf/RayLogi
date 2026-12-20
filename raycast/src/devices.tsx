@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Color, Icon, Keyboard, List } from "@raycast/api";
 import { showFailureToast, useCachedPromise } from "@raycast/utils";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PermissionEmptyView } from "./components/permission";
 import { DeviceSettings } from "./components/settings";
 import {
@@ -13,7 +13,7 @@ import {
   connectionLabel,
   kindIcon,
 } from "./lib/format";
-import { type Device, listDevices } from "./lib/raylogi";
+import { cachedSettings, type Device, type DevicesReport, listDevices, readSettings } from "./lib/raylogi";
 
 export default function Command() {
   const [showingDetail, setShowingDetail] = useState(false);
@@ -24,6 +24,8 @@ export default function Command() {
       showFailureToast(error, { title: "Couldn't read your devices" });
     },
   });
+
+  usePrefetchedSettings(isLoading ? undefined : data);
 
   if (data && !data.input_monitoring_granted) {
     return (
@@ -81,6 +83,29 @@ export default function Command() {
       </List.Section>
     </List>
   );
+}
+
+/**
+ * Read the settings of each connected device never opened before, one after
+ * another, so its settings screen opens on a cached answer instead of a wait.
+ */
+function usePrefetchedSettings(report: DevicesReport | undefined) {
+  useEffect(() => {
+    let cancelled = false;
+    const pending = (report?.devices ?? []).filter(
+      (device) => device.online && device.id && !cachedSettings(device.id),
+    );
+    (async () => {
+      for (const device of pending) {
+        if (cancelled || !device.id) return;
+        // A failed prefetch is retried when the screen opens.
+        await readSettings(device.id).catch(() => undefined);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [report]);
 }
 
 function DeviceItem(props: {

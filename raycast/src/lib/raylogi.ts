@@ -147,9 +147,26 @@ export function cachedDevices(): DevicesReport | undefined {
   return raw ? (JSON.parse(raw) as DevicesReport) : undefined;
 }
 
-/** Read every setting `device` offers. */
-export function readSettings(device: string): Promise<SettingsReport> {
-  return run<SettingsReport>(["settings", "--device", device]);
+/** Read every setting `device` offers, and remember the answer. */
+export async function readSettings(device: string): Promise<SettingsReport> {
+  const report = await run<SettingsReport>(["settings", "--device", device]);
+  cache.set(settingsKey(device), JSON.stringify(report));
+  return report;
+}
+
+/** The last settings read for `device`, without touching it. */
+export function cachedSettings(device: string): SettingsReport | undefined {
+  const raw = cache.get(settingsKey(device));
+  return raw ? (JSON.parse(raw) as SettingsReport) : undefined;
+}
+
+/** Remember settings the screen now shows after a change. */
+export function rememberSettings(device: string, settings: SettingsReport) {
+  cache.set(settingsKey(device), JSON.stringify(settings));
+}
+
+function settingsKey(device: string): string {
+  return `settings:${device}`;
 }
 
 /** Set the DPI; the device uses the nearest value it supports. */
