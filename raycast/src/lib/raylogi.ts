@@ -327,7 +327,7 @@ function spawn<T>(args: string[]): Promise<T> {
     // envelope, so stdout is parsed whatever the exit status.
     execFile(path, args, { timeout: TIMEOUT_MS, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (environment.isDevelopment) {
-        console.log(`[raylogi] ${args.join(" ")} took ${Date.now() - started} ms\n${stderr}`);
+        console.log(`[raylogi] ${args.join(" ")} took ${Date.now() - started} ms\n${stdout}\n${stderr}`);
       }
       try {
         resolve(parseEnvelope<T>(stdout));
