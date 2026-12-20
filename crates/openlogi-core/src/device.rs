@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::hid::DeviceRoute;
+use crate::hid::{DeviceRoute, ReceiverBrand, find_receiver};
 
 mod light;
 
@@ -526,6 +526,16 @@ pub struct ReceiverInfo {
     /// Platform-reported serial, when one is exposed. Deliberately excluded
     /// from diagnostics (see [`crate::diagnostics::ReceiverDiag`]).
     pub unique_id: Option<String>,
+}
+
+impl ReceiverInfo {
+    /// The product family of this receiver, when its vendor/product id is a
+    /// registered receiver. `None` for an unknown receiver and for the
+    /// synthetic entry a direct (Bluetooth/wired) device carries.
+    #[must_use]
+    pub fn brand(&self) -> Option<ReceiverBrand> {
+        find_receiver(self.vendor_id, self.product_id).map(|receiver| receiver.brand)
+    }
 }
 
 /// HID++ `DeviceInformation` (feature 0x0003) snapshot used to identify a

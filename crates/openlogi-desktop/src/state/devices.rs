@@ -12,9 +12,7 @@ use openlogi_core::device::{
 use openlogi_core::device_order::{
     DeviceIdentity as RouteIdentity, DeviceStableId, PhysicalDeviceKey,
 };
-use openlogi_core::hid::{
-    DeviceRoute, KeypadDescriptor, LOGITECH_VENDOR_ID, ReceiverBrand, find_receiver,
-};
+use openlogi_core::hid::{DeviceRoute, KeypadDescriptor, LOGITECH_VENDOR_ID, ReceiverBrand};
 use tracing::debug;
 
 use super::device_key::DeviceKey;
@@ -296,8 +294,7 @@ fn paired_record(
     config: &Config,
 ) -> DeviceRecord {
     let route = DeviceRoute::for_slot(inv, paired.slot);
-    let receiver_brand =
-        find_receiver(inv.receiver.vendor_id, inv.receiver.product_id).map(|r| r.brand);
+    let receiver_brand = inv.receiver.brand();
     let (model_key, asset, model_info, codename, serial_number, unit_id) =
         if let Some(model) = paired.model_info.as_ref() {
             let asset = resolver.resolve(model, paired.codename.as_deref());

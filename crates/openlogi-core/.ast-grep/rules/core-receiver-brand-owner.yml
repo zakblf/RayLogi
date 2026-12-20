@@ -1,0 +1,20 @@
+# Owner: openlogi_core::device::ReceiverInfo::brand — the product family of an
+# inventory's receiver. The menu bar's connection rows, the settings app's
+# device records and ConnectionKind::of_paired all need it, so it is looked up
+# in one place instead of each consumer mapping the registry entry itself.
+id: core-receiver-brand-owner
+language: rust
+severity: error
+message: A receiver's product family is openlogi_core::device::ReceiverInfo::brand's; call it instead of mapping find_receiver(..) to .brand here.
+note: |
+  Each copy re-derived the same lookup from the receiver's vendor/product id.
+  Product-id-only helpers inside openlogi-core (hid/route.rs) stay with their
+  owner. See "Single source of truth" in AGENTS.md.
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/openlogi-core/src/**
+rule:
+  any:
+    - pattern: find_receiver($$$ARGS).map(|$R| $R.brand)
+    - pattern: find_receiver($$$ARGS).map(|$R| { $R.brand })

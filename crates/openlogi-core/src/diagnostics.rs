@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use crate::device::{
-    BatteryInfo, BatteryStatus, Capabilities, DeviceKind, DeviceModelInfo, DeviceTransports,
-    ModelTransport,
+    BatteryInfo, BatteryStatus, Capabilities, DeviceInventory, DeviceKind, DeviceModelInfo,
+    DeviceTransports, ModelTransport, PairedDevice,
 };
 use crate::hid::{DeviceRoute, ReceiverBrand};
 use crate::update_feed::UpdateChannel;
@@ -87,6 +87,20 @@ impl ConnectionKind {
             Some(DeviceRoute::RawHid { .. }) => Self::Wired,
             None => Self::Unknown,
         }
+    }
+
+    /// How `device`, one of `inventory`'s paired entries, reaches the host.
+    ///
+    /// Resolves the route and the receiver's registered brand from the
+    /// inventory itself, so every consumer labels a paired device the same
+    /// way instead of re-deriving the inputs to [`Self::of`].
+    #[must_use]
+    pub fn of_paired(inventory: &DeviceInventory, device: &PairedDevice) -> Self {
+        Self::of(
+            DeviceRoute::for_slot(inventory, device.slot).as_ref(),
+            inventory.receiver.brand(),
+            device.model_info.as_ref(),
+        )
     }
 }
 
@@ -871,8 +885,12 @@ mod tests {
 
 #[cfg(test)]
 mod connection_kind_tests {
-    use super::{ConnectionKind, DeviceModelInfo, DeviceRoute, ReceiverBrand};
-    use crate::device::DeviceTransports;
+    use super::{
+        ConnectionKind, DeviceInventory, DeviceKind, DeviceModelInfo, DeviceRoute, PairedDevice,
+        ReceiverBrand,
+    };
+    use crate::device::{DeviceTransports, ReceiverInfo};
+    use crate::hid::DIRECT_DEVICE_INDEX;
 
     /// G915 X LS from issue #1218: reports all three transports (USB, eQuad,
     /// BTLE), model_ids packed BTLE/eQuad/USB per the ascending-bit-order
@@ -998,5 +1016,66 @@ mod connection_kind_tests {
         ] {
             assert_eq!(ConnectionKind::of(Some(&route), brand, None), expected);
         }
+    }
+
+    fn inventory_with(product_id: u16, unique_id: Option<&str>, slot: u8) -> DeviceInventory {
+        DeviceInventory {
+            receiver: ReceiverInfo {
+                name: "receiver".to_string(),
+                vendor_id: 0x046d,
+                product_id,
+                unique_id: unique_id.map(str::to_string),
+            },
+            paired: vec![PairedDevice {
+                slot,
+                codename: None,
+                wpid: None,
+                kind: DeviceKind::Mouse,
+                online: true,
+                battery: None,
+                model_info: None,
+                capabilities: None,
+                settings_revision: 0,
+                hidpp10: false,
+            }],
+        }
+    }
+
+    fn of_first(inventory: &DeviceInventory) -> ConnectionKind {
+        ConnectionKind::of_paired(inventory, &inventory.paired[0])
+    }
+
+    #[test]
+    fn paired_devices_take_the_registered_receiver_family() {
+        assert_eq!(
+            of_first(&inventory_with(0xc548, Some("r1"), 1)),
+            ConnectionKind::BoltReceiver
+        );
+        assert_eq!(
+            of_first(&inventory_with(0xc52b, Some("r1"), 2)),
+            ConnectionKind::UnifyingReceiver
+        );
+        assert_eq!(
+            of_first(&inventory_with(0xc534, Some("r1"), 3)),
+            ConnectionKind::NanoReceiver
+        );
+    }
+
+    #[test]
+    fn a_direct_entry_follows_the_live_product_id() {
+        let mut inventory = inventory_with(0xb38a, None, DIRECT_DEVICE_INDEX);
+        inventory.paired[0].model_info = Some(g915_x_ls_model());
+        assert_eq!(of_first(&inventory), ConnectionKind::BluetoothDirect);
+
+        inventory.receiver.product_id = 0xc356;
+        assert_eq!(of_first(&inventory), ConnectionKind::Wired);
+    }
+
+    #[test]
+    fn a_receiverless_slot_has_no_route_and_no_label() {
+        assert_eq!(
+            of_first(&inventory_with(0xc548, None, 1)),
+            ConnectionKind::Unknown
+        );
     }
 }

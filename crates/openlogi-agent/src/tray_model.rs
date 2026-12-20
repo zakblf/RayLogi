@@ -18,7 +18,7 @@ use openlogi_core::device::{
 };
 use openlogi_core::device_order::{DeviceIdentity, DeviceStableId, PhysicalDeviceKey};
 use openlogi_core::diagnostics::ConnectionKind;
-use openlogi_core::hid::{DIRECT_DEVICE_INDEX, DeviceRoute, find_receiver};
+use openlogi_core::hid::{DIRECT_DEVICE_INDEX, DeviceRoute};
 use openlogi_ipc::{AgentSnapshot, AgentStatus, FlowLinkState, ObservedLight};
 use rust_i18n::t;
 
@@ -408,8 +408,6 @@ fn light_text(light: LightReading) -> String {
 fn devices(snapshot: &AgentSnapshot, config: &Config) -> Vec<DeviceRow> {
     let mut rows: Vec<(DeviceStableId, DeviceRow)> = Vec::new();
     for inventory in &snapshot.inventory {
-        let brand = find_receiver(inventory.receiver.vendor_id, inventory.receiver.product_id)
-            .map(|receiver| receiver.brand);
         for device in &inventory.paired {
             let route = DeviceRoute::for_slot(inventory, device.slot);
             let model = device.model_info.as_ref();
@@ -443,7 +441,7 @@ fn devices(snapshot: &AgentSnapshot, config: &Config) -> Vec<DeviceRow> {
             )
             .then_some(device.slot);
             let link = Link {
-                kind: ConnectionKind::of(route.as_ref(), brand, model),
+                kind: ConnectionKind::of_paired(inventory, device),
                 slot,
             };
             rows.push((
