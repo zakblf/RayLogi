@@ -301,7 +301,7 @@ pub async fn update_backlight(
 ) -> Result<BacklightState, WriteError> {
     let index = route.device_index();
     with_route(backend, route, move |channel| async move {
-        update_backlight_on_channel(&channel, index, change).await
+        update_backlight_on_channel(&channel, index, |_| change).await
     })
     .await
 }
@@ -311,13 +311,32 @@ pub async fn update_backlight_on(
     shared: &SharedChannel,
     change: BacklightChange,
 ) -> Result<BacklightState, WriteError> {
-    update_backlight_on_channel(shared.channel(), shared.device_index(), change).await
+    update_backlight_on_channel(shared.channel(), shared.device_index(), |_| change).await
 }
 
+/// Turn the backlight on when it is off and off when it is on, on an
+/// already-open [`SharedChannel`], and return the read-back state.
+///
+/// One read decides and the same pass writes, so a toggle costs no more than
+/// [`update_backlight_on`]; reading first with [`get_backlight_on`] would
+/// double it.
+///
+/// # Errors
+///
+/// As [`update_backlight`].
+pub async fn toggle_backlight_on(shared: &SharedChannel) -> Result<BacklightState, WriteError> {
+    update_backlight_on_channel(shared.channel(), shared.device_index(), |before| {
+        BacklightChange::Enabled(!before.enabled)
+    })
+    .await
+}
+
+/// Read the backlight, pick the change from what it holds, write it and read
+/// it back — one pass for an explicit change and a toggle alike.
 async fn update_backlight_on_channel(
     channel: &Arc<HidppChannel>,
     index: u8,
-    change: BacklightChange,
+    decide: impl FnOnce(&BacklightState) -> BacklightChange,
 ) -> Result<BacklightState, WriteError> {
     let mut device = Device::new(Arc::clone(channel), index)
         .await
@@ -325,6 +344,7 @@ async fn update_backlight_on_channel(
     let (feature, version) = open_feature_with_version::<BacklightFeature>(&mut device).await?;
     let (config, info) = read_raw(&feature).await?;
     let before = state_from(&config, &info, version);
+    let change = decide(&before);
     if !before.accepts(change) {
         return Err(WriteError::BacklightChangeUnsupported { change });
     }
@@ -491,7 +511,22 @@ mod tests {
     ) -> (Result<BacklightState, WriteError>, Vec<Vec<u8>>) {
         let (raw, handle) = stateful_backlight(keyboard);
         let channel = scripted_channel(raw).await;
-        let result = update_backlight_on_channel(&channel, 0xff, change).await;
+        let result = update_backlight_on_channel(&channel, 0xff, |_| change).await;
+        (result, config_writes(&handle))
+    }
+
+    /// Toggle `keyboard` through the public entry point; the result and
+    /// every config written.
+    async fn toggle(keyboard: Keyboard) -> (Result<BacklightState, WriteError>, Vec<Vec<u8>>) {
+        let (raw, handle) = stateful_backlight(keyboard);
+        let shared = SharedChannel::new(
+            scripted_channel(raw).await,
+            DeviceRoute::Direct {
+                vendor_id: crate::LOGITECH_VENDOR_ID,
+                product_id: 0xb369,
+            },
+        );
+        let result = toggle_backlight_on(&shared).await;
         (result, config_writes(&handle))
     }
 
@@ -523,6 +558,20 @@ mod tests {
         let (state, writes) = update(Keyboard::v3(), BacklightChange::Enabled(false)).await;
         assert!(!state?.enabled);
         assert_eq!(writes, vec![written(0, AUTOMATIC, 4)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_toggle_flips_the_backlight_it_reads_in_one_write() -> Result<(), WriteError> {
+        let (state, writes) = toggle(Keyboard::v3()).await;
+        assert!(!state?.enabled, "a lit keyboard goes dark");
+        assert_eq!(writes, vec![written(0, AUTOMATIC, 4)]);
+
+        let mut dark = Keyboard::v3();
+        dark.config[0] = 0;
+        let (state, writes) = toggle(dark).await;
+        assert!(state?.enabled, "a dark keyboard lights up");
+        assert_eq!(writes, vec![written(1, AUTOMATIC, 4)]);
         Ok(())
     }
 
