@@ -14,6 +14,9 @@ import { join } from "node:path";
 /** The envelope version this extension understands. */
 const SCHEMA_VERSION = 1;
 
+/** What raylogi logs in development: its own steps and every HID++ request. */
+const DEV_LOG_FILTER = "raylogi=debug,openlogi_device=debug,openlogi_hid=debug,hidpp=trace";
+
 /** How long one `raylogi` run may take before it is abandoned. */
 const TIMEOUT_MS = 20_000;
 
@@ -232,10 +235,17 @@ function run<T>(args: string[]): Promise<T> {
   } catch (error) {
     return Promise.reject(error);
   }
+  const started = Date.now();
+  // In development, raylogi traces every HID++ request to stderr, timestamped,
+  // and the extension logs it with the run's wall time to `npm run dev`.
+  const env = environment.isDevelopment ? { ...process.env, OPENLOGI_LOG: DEV_LOG_FILTER } : process.env;
   return new Promise((resolve, reject) => {
     // `raylogi` exits non-zero on a reported failure but still prints its
     // envelope, so stdout is parsed whatever the exit status.
-    execFile(path, args, { timeout: TIMEOUT_MS }, (error, stdout) => {
+    execFile(path, args, { timeout: TIMEOUT_MS, env, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (environment.isDevelopment) {
+        console.log(`[raylogi] ${args.join(" ")} took ${Date.now() - started} ms\n${stderr}`);
+      }
       try {
         resolve(parseEnvelope<T>(stdout));
       } catch (parseError) {
