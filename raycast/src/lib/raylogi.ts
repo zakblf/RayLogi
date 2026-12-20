@@ -18,7 +18,7 @@ const SCHEMA_VERSION = 1;
 const DEV_LOG_FILTER = "raylogi=debug,openlogi_device=debug,openlogi_hid=debug,hidpp=trace";
 
 /** How long one `raylogi` run may take before it is abandoned. */
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 40_000;
 
 export type DeviceKind =
   | "mouse"
@@ -148,6 +148,11 @@ export async function listDevices(): Promise<DevicesReport> {
 export function cachedDevices(): DevicesReport | undefined {
   const raw = cache.get(DEVICES_KEY);
   return raw ? (JSON.parse(raw) as DevicesReport) : undefined;
+}
+
+/** Development diagnostic: backlight read times on a held channel vs fresh opens. */
+export function measureLatency(device: string): Promise<{ held_ms: number[]; fresh_ms: number[] }> {
+  return run(["latency", "--device", device]);
 }
 
 /** Read every setting `device` offers, and remember the answer. */

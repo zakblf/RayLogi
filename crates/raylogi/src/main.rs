@@ -7,6 +7,7 @@
 //! process (Raycast, when the extension runs it). Logs go to stderr.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use openlogi_core::hid::{BacklightChange, DeviceRoute, SmartShiftMode, WriteError};
@@ -87,6 +88,19 @@ enum Command {
     },
     /// Change the keyboard backlight; exactly one change per run.
     Backlight(BacklightArgs),
+    /// Diagnostic: time backlight reads on one held channel against reads
+    /// that each open a fresh one, to tell a slow link from a slow open.
+    #[command(hide = true)]
+    Latency {
+        #[command(flatten)]
+        device: DeviceArg,
+        /// Rounds; each times one held and one fresh read.
+        #[arg(long, default_value_t = 6)]
+        rounds: u8,
+        /// Idle time before every read, in milliseconds.
+        #[arg(long, default_value_t = 1500)]
+        gap_ms: u64,
+    },
 }
 
 /// The device a command acts on.
@@ -207,6 +221,16 @@ async fn main() -> ExitCode {
                 settings::set_fn_lock(&route, set.map(Switch::is_on))
                     .await
                     .map(|fn_lock| FnLock { fn_lock })
+            })
+            .await,
+        ),
+        Command::Latency {
+            device,
+            rounds,
+            gap_ms,
+        } => render(
+            &on_device(&device, |route| async move {
+                settings::latency(&route, rounds, Duration::from_millis(gap_ms)).await
             })
             .await,
         ),

@@ -319,6 +319,41 @@ pub async fn set_backlight(
     .map(BacklightSetting::from)
 }
 
+/// `raylogi latency`: how long backlight reads take on a held channel and on
+/// a freshly opened one, each after the same idle gap.
+#[derive(Debug, Serialize)]
+pub struct LatencyReport {
+    held_ms: Vec<u128>,
+    fresh_ms: Vec<u128>,
+}
+
+/// Alternate reads on one held channel with reads that open their own, so a
+/// first-reply stall can be pinned on the link or on the open.
+pub async fn latency(
+    route: &DeviceRoute,
+    rounds: u8,
+    gap: std::time::Duration,
+) -> Result<LatencyReport, WriteError> {
+    let held = openlogi_hid::host::open_shared(route).await?;
+    let mut report = LatencyReport {
+        held_ms: Vec::new(),
+        fresh_ms: Vec::new(),
+    };
+    for _ in 0..rounds {
+        tokio::time::sleep(gap).await;
+        let started = std::time::Instant::now();
+        openlogi_hid::get_backlight_on(&held).await?;
+        report.held_ms.push(started.elapsed().as_millis());
+
+        tokio::time::sleep(gap).await;
+        let started = std::time::Instant::now();
+        let fresh = openlogi_hid::host::open_shared(route).await?;
+        openlogi_hid::get_backlight_on(&fresh).await?;
+        report.fresh_ms.push(started.elapsed().as_millis());
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use openlogi_core::config::SMARTSHIFT_AUTO_DISENGAGE_DEFAULT;

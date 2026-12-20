@@ -1,4 +1,4 @@
-import { Action, ActionPanel, Color, Icon, Keyboard, List } from "@raycast/api";
+import { Action, ActionPanel, Color, environment, Icon, Keyboard, List, showToast, Toast } from "@raycast/api";
 import { showFailureToast, useCachedPromise } from "@raycast/utils";
 import { kindIcon } from "../lib/format";
 import {
@@ -6,6 +6,7 @@ import {
   type BacklightSetting,
   cachedSettings,
   type Device,
+  measureLatency,
   readSettings,
   rememberSettings,
   setBacklight,
@@ -64,12 +65,33 @@ export function DeviceSettings({ device }: { device: Device }) {
   }
 
   const refresh = (
-    <Action
-      title="Refresh"
-      icon={Icon.ArrowClockwise}
-      shortcut={Keyboard.Shortcut.Common.Refresh}
-      onAction={revalidate}
-    />
+    <>
+      <Action
+        title="Refresh"
+        icon={Icon.ArrowClockwise}
+        shortcut={Keyboard.Shortcut.Common.Refresh}
+        onAction={revalidate}
+      />
+      {environment.isDevelopment && data?.backlight ? (
+        <Action
+          title="Measure Link Latency"
+          icon={Icon.Stopwatch}
+          onAction={async () => {
+            const toast = await showToast({ style: Toast.Style.Animated, title: "Measuring for about 20 s…" });
+            try {
+              const result = await measureLatency(address);
+              console.log(`[raylogi] latency ${JSON.stringify(result)}`);
+              toast.style = Toast.Style.Success;
+              toast.title = `Held ${result.held_ms.join("/")} ms`;
+              toast.message = `Fresh ${result.fresh_ms.join("/")} ms`;
+            } catch (error) {
+              toast.hide();
+              await showFailureToast(error, { title: "Couldn't measure" });
+            }
+          }}
+        />
+      ) : null}
+    </>
   );
   const settings = data;
   const empty =
