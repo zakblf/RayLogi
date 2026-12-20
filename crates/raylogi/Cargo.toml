@@ -1,0 +1,26 @@
+[package]
+name = "raylogi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "One-shot JSON backend for the RayLogi Raycast extension: reads and drives Logitech HID++ devices with no agent running."
+# Shipped inside the Raycast extension's assets; never published.
+publish = false
+
+[[bin]]
+name = "raylogi"
+path = "src/main.rs"
+
+[dependencies]
+openlogi-core = { path = "../openlogi-core", version = "0.9.0", features = ["logging"] }
+openlogi-hid = { path = "../openlogi-hid", version = "0.9.0" }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros"] }
+
+[lints]
+workspace = true

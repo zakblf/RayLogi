@@ -151,3 +151,8 @@ publish = false
 name = "openlogi-agent"
 release = false
 publish = false
+
+[[package]]
+name = "raylogi"
+release = false
+publish = false
