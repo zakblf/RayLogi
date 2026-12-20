@@ -11,6 +11,9 @@
 use std::sync::{Arc, Weak};
 
 use hidpp::channel::HidppChannel;
+use openlogi_core::hid::WriteError;
+
+use crate::backend::HidBackend;
 
 use route::DeviceRoute;
 
@@ -40,6 +43,21 @@ impl SharedChannel {
     #[must_use]
     pub(crate) fn new(channel: Arc<HidppChannel>, route: DeviceRoute) -> Self {
         Self { channel, route }
+    }
+
+    /// Open a channel that reaches `route`, for a caller holding no inventory
+    /// that runs several reads or writes on one device: it pays the open once,
+    /// then every `*_on` entry point reuses the connection.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::DeviceNotFound`] when no connected node reaches `route`,
+    /// or the backend's failure to enumerate or open.
+    pub async fn open(backend: &dyn HidBackend, route: &DeviceRoute) -> Result<Self, WriteError> {
+        match route::open_route_channel(backend, route).await? {
+            Some(channel) => Ok(Self::new(channel, route.clone())),
+            None => Err(WriteError::DeviceNotFound),
+        }
     }
 
     /// Whether this channel reaches `route` — so the write path only reuses it
@@ -102,8 +120,17 @@ impl PartialEq for WeakSharedChannel {
 
 #[cfg(test)]
 mod tests {
-    use super::scripted::{ScriptedRawHidChannel, scripted_channel};
+    use super::scripted::{
+        ScriptedBackend, ScriptedOpen, ScriptedRawHidChannel, scripted_channel, scripted_node_info,
+    };
     use super::*;
+
+    fn direct(product_id: u16) -> DeviceRoute {
+        DeviceRoute::Direct {
+            vendor_id: crate::LOGITECH_VENDOR_ID,
+            product_id,
+        }
+    }
 
     fn route(slot: u8) -> DeviceRoute {
         DeviceRoute::Unifying {
@@ -144,5 +171,32 @@ mod tests {
             weak.upgrade().is_none(),
             "a closed connection is not reopened"
         );
+    }
+
+    #[tokio::test]
+    async fn opening_a_route_returns_a_channel_that_reaches_it() {
+        let backend = ScriptedBackend::new(vec![(
+            scripted_node_info("mouse"),
+            ScriptedOpen::UnresponsiveHidpp,
+        )]);
+        let shared = SharedChannel::open(&*backend, &direct(0xb35b))
+            .await
+            .expect("the scripted node reaches the route");
+        assert!(shared.matches(&direct(0xb35b)));
+    }
+
+    #[tokio::test]
+    async fn a_route_no_node_reaches_is_not_found() {
+        for (open, route) in [
+            (ScriptedOpen::UnresponsiveHidpp, direct(0xb369)),
+            (ScriptedOpen::NotHidpp, direct(0xb35b)),
+        ] {
+            let backend = ScriptedBackend::new(vec![(scripted_node_info("mouse"), open)]);
+            let error = SharedChannel::open(&*backend, &route)
+                .await
+                .err()
+                .expect("no node reaches the route");
+            assert_eq!(error, WriteError::DeviceNotFound);
+        }
     }
 }

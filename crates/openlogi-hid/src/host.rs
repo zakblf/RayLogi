@@ -31,7 +31,7 @@ use openlogi_device::write::{
     SidetoneLevel,
 };
 use openlogi_device::{ButtonSpyError, ButtonSpyWatch, LightWatch};
-use openlogi_device::{DeviceIoGate, DeviceIoSignal, DeviceRoute};
+use openlogi_device::{DeviceIoGate, DeviceIoSignal, DeviceRoute, SharedChannel};
 
 /// This host's HID stack.
 ///
@@ -54,6 +54,12 @@ pub fn device_io_signal() -> DeviceIoSignal {
 #[must_use]
 pub fn device_io_gate() -> DeviceIoGate {
     crate::transport::device_io_gate()
+}
+
+/// Open one channel to the device `route` reaches, for a run of reads and
+/// writes through the `*_on` entry points; see [`SharedChannel::open`].
+pub async fn open_shared(route: &DeviceRoute) -> Result<SharedChannel, WriteError> {
+    SharedChannel::open(&*native_backend(), route).await
 }
 
 /// Read the sensor DPI of the device `route` reaches.
