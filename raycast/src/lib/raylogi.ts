@@ -228,7 +228,38 @@ function binaryPath(): string {
   return path;
 }
 
+/** Reads in flight, by arguments: an identical read joins the running one. */
+const readsInFlight = new Map<string, Promise<unknown>>();
+
+/**
+ * The last queued run. raylogi runs one at a time: two processes talking to
+ * one Bluetooth device receive each other's replies and slow each other down.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+
 function run<T>(args: string[]): Promise<T> {
+  const isRead = args[0] === "devices" || args[0] === "settings";
+  const key = args.join("\u0000");
+  if (isRead) {
+    const running = readsInFlight.get(key);
+    if (running) return running as Promise<T>;
+  }
+  const result = queue.then(
+    () => spawn<T>(args),
+    () => spawn<T>(args),
+  );
+  queue = result.catch(() => undefined);
+  if (isRead) {
+    readsInFlight.set(key, result);
+    result.then(
+      () => readsInFlight.delete(key),
+      () => readsInFlight.delete(key),
+    );
+  }
+  return result;
+}
+
+function spawn<T>(args: string[]): Promise<T> {
   let path: string;
   try {
     path = binaryPath();
