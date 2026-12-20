@@ -1,8 +1,8 @@
 //! A device's live settings: read them all, or change one.
 //!
-//! Every read and write goes straight to the device over its own route; there
-//! is no enumeration pass, so a change costs a channel open plus a handful of
-//! HID++ round trips. Writes to mice land in volatile memory (the device
+//! Every command opens one channel straight to the device over its route and
+//! runs all its reads and writes on it; there is no enumeration pass, so a
+//! change costs one channel open plus a handful of HID++ round trips. Writes to mice land in volatile memory (the device
 //! forgets them when it powers off); keyboard backlight and Fn lock persist.
 
 use openlogi_core::config::{SMARTSHIFT_AUTO_DISENGAGE_DEFAULT, SmartShift};
@@ -130,36 +130,37 @@ impl From<BacklightState> for BacklightSetting {
 /// Fails only when the device itself is unreachable; a missing feature is a
 /// `None` field.
 pub async fn read(route: &DeviceRoute) -> Result<SettingsReport, WriteError> {
+    let shared = openlogi_hid::host::open_shared(route).await?;
     let mut report = SettingsReport::default();
-    // One feature at a time: each read opens the route's channel, and
-    // concurrent opens of one HID node would contend for it.
+    // One channel for every read, one feature at a time: HID++ answers one
+    // request per device at a time anyway.
     report.dpi = optional(
         "dpi",
-        openlogi_hid::host::get_dpi_info(route).await,
+        openlogi_hid::get_dpi_info_on(&shared).await,
         &mut report,
     )?
     .map(DpiSetting::from);
     report.wheel = optional(
         "wheel",
-        openlogi_hid::host::get_smartshift_status(route).await,
+        openlogi_hid::get_smartshift_status_on(&shared).await,
         &mut report,
     )?
     .map(WheelSetting::from);
     report.scroll = optional(
         "scroll",
-        openlogi_hid::host::get_scroll_wheel_mode(route).await,
+        openlogi_hid::get_scroll_wheel_mode_on(&shared).await,
         &mut report,
     )?
     .map(ScrollSetting::from);
     report.fn_lock = optional(
         "fn_lock",
-        openlogi_hid::host::get_fn_lock(route).await,
+        openlogi_hid::get_fn_lock_on(&shared).await,
         &mut report,
     )?
     .map(|state| state.fn_lock);
     report.backlight = optional(
         "backlight",
-        openlogi_hid::host::get_backlight(route).await,
+        openlogi_hid::get_backlight_on(&shared).await,
         &mut report,
     )?
     .map(BacklightSetting::from);
@@ -190,9 +191,10 @@ fn optional<T>(
 /// Set the sensor DPI to the supported value nearest `requested`, and return
 /// the DPI now in effect.
 pub async fn set_dpi(route: &DeviceRoute, requested: u16) -> Result<u16, WriteError> {
-    let info = openlogi_hid::host::get_dpi_info(route).await?;
+    let shared = openlogi_hid::host::open_shared(route).await?;
+    let info = openlogi_hid::get_dpi_info_on(&shared).await?;
     let dpi = info.capabilities.nearest(Dpi::new(requested));
-    openlogi_hid::host::set_dpi(route, dpi).await?;
+    openlogi_hid::set_dpi_on(&shared, dpi).await?;
     Ok(dpi.into_inner())
 }
 
@@ -259,8 +261,9 @@ pub async fn set_wheel(
     route: &DeviceRoute,
     change: WheelChange,
 ) -> Result<WheelSetting, WriteError> {
-    let status = change.apply(openlogi_hid::host::get_smartshift_status(route).await?);
-    openlogi_hid::host::set_smartshift(route, status).await?;
+    let shared = openlogi_hid::host::open_shared(route).await?;
+    let status = change.apply(openlogi_hid::get_smartshift_status_on(&shared).await?);
+    openlogi_hid::set_smartshift_on(&shared, status).await?;
     Ok(WheelSetting::from(status))
 }
 
@@ -269,25 +272,27 @@ pub async fn set_scroll_inversion(
     route: &DeviceRoute,
     inverted: Option<bool>,
 ) -> Result<bool, WriteError> {
+    let shared = openlogi_hid::host::open_shared(route).await?;
     let inverted = match inverted {
         Some(inverted) => inverted,
         None => {
-            !openlogi_hid::host::get_scroll_wheel_mode(route)
+            !openlogi_hid::get_scroll_wheel_mode_on(&shared)
                 .await?
                 .inverted
         }
     };
-    openlogi_hid::host::set_scroll_inversion(route, inverted).await?;
+    openlogi_hid::set_scroll_inversion_on(&shared, inverted).await?;
     Ok(inverted)
 }
 
 /// Flip or set Fn lock; return whether it is now on.
 pub async fn set_fn_lock(route: &DeviceRoute, on: Option<bool>) -> Result<bool, WriteError> {
+    let shared = openlogi_hid::host::open_shared(route).await?;
     let on = match on {
         Some(on) => on,
-        None => !openlogi_hid::host::get_fn_lock(route).await?.fn_lock,
+        None => !openlogi_hid::get_fn_lock_on(&shared).await?.fn_lock,
     };
-    Ok(openlogi_hid::host::set_fn_lock(route, on).await?.fn_lock)
+    Ok(openlogi_hid::set_fn_lock_on(&shared, on).await?.fn_lock)
 }
 
 /// What `raylogi backlight` changes.
@@ -304,13 +309,14 @@ pub async fn set_backlight(
     route: &DeviceRoute,
     request: BacklightRequest,
 ) -> Result<BacklightSetting, WriteError> {
+    let shared = openlogi_hid::host::open_shared(route).await?;
     let change = match request {
         BacklightRequest::Toggle => {
-            BacklightChange::Enabled(!openlogi_hid::host::get_backlight(route).await?.enabled)
+            BacklightChange::Enabled(!openlogi_hid::get_backlight_on(&shared).await?.enabled)
         }
         BacklightRequest::Change(change) => change,
     };
-    openlogi_hid::host::update_backlight(route, change)
+    openlogi_hid::update_backlight_on(&shared, change)
         .await
         .map(BacklightSetting::from)
 }
