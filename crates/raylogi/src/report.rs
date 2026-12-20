@@ -11,6 +11,8 @@ use openlogi_core::diagnostics::ConnectionKind;
 use openlogi_core::hid::DeviceRoute;
 use serde::Serialize;
 
+use crate::address;
+
 /// Version of the envelope and of every payload it carries.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -119,7 +121,7 @@ impl DeviceEntry {
             prettify_codename,
         );
         Self {
-            id: DeviceRoute::for_slot(inventory, device.slot).map(|route| route.to_string()),
+            id: DeviceRoute::for_slot(inventory, device.slot).map(|route| address::encode(&route)),
             name,
             kind: device.kind,
             connection: ConnectionKind::of_paired(inventory, device),
@@ -224,7 +226,10 @@ mod tests {
         let devices = value["data"]["devices"].as_array().expect("device list");
         assert_eq!(devices.len(), 2);
 
-        assert_eq!(devices[0]["id"], "slot 2 on receiver R1");
+        assert_eq!(
+            devices[0]["id"],
+            r#"{"Bolt":{"receiver_uid":"R1","slot":2}}"#
+        );
         assert_eq!(devices[0]["name"], "MX Master 3S");
         assert_eq!(devices[0]["kind"], "mouse");
         assert_eq!(devices[0]["connection"], "bolt_receiver");
@@ -233,7 +238,10 @@ mod tests {
             json!({ "percentage": 45, "level": "good", "status": "discharging" })
         );
 
-        assert_eq!(devices[1]["id"], "direct 046d:b378");
+        assert_eq!(
+            devices[1]["id"],
+            r#"{"Direct":{"vendor_id":1133,"product_id":45944}}"#
+        );
         assert_eq!(devices[1]["kind"], "keyboard");
         assert_eq!(devices[1]["connection"], "bluetooth_direct");
         assert_eq!(devices[1]["battery"], Value::Null);

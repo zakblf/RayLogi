@@ -8,11 +8,16 @@
 
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use openlogi_core::hid::{BacklightChange, DeviceRoute, SmartShiftMode, WriteError};
+use serde::Serialize;
 
+mod address;
 mod report;
+mod settings;
 
 use report::{DevicesReport, Envelope, PermissionReport};
+use settings::{BacklightRequest, WheelChange};
 
 /// RayLogi: drive Logitech HID++ devices from Raycast, one command at a time.
 #[derive(Debug, Parser)]
@@ -40,6 +45,117 @@ enum Command {
         #[arg(long)]
         request: bool,
     },
+    /// Read every setting a device offers.
+    Settings(DeviceArg),
+    /// Set the sensor DPI (the nearest supported value is used).
+    Dpi {
+        #[command(flatten)]
+        device: DeviceArg,
+        /// Requested DPI.
+        #[arg(long)]
+        set: u16,
+    },
+    /// Change the SmartShift wheel; unset options keep their value.
+    Wheel {
+        #[command(flatten)]
+        device: DeviceArg,
+        /// Ratchet (clicky) or free-spin.
+        #[arg(long, value_enum)]
+        mode: Option<WheelMode>,
+        /// Whether a fast flick releases the ratchet.
+        #[arg(long, value_enum)]
+        smartshift: Option<Switch>,
+        /// Speed that releases the ratchet, in quarter turns per second.
+        #[arg(long)]
+        threshold: Option<u8>,
+    },
+    /// Set the scroll direction, or flip it when --inverted is omitted.
+    Scroll {
+        #[command(flatten)]
+        device: DeviceArg,
+        /// Natural (inverted) scrolling.
+        #[arg(long, value_enum)]
+        inverted: Option<Switch>,
+    },
+    /// Set Fn lock, or flip it when --set is omitted.
+    FnLock {
+        #[command(flatten)]
+        device: DeviceArg,
+        /// On: bare top-row keys send F1–F12.
+        #[arg(long, value_enum)]
+        set: Option<Switch>,
+    },
+    /// Change the keyboard backlight; exactly one change per run.
+    Backlight(BacklightArgs),
+}
+
+/// The device a command acts on.
+#[derive(Debug, Args)]
+struct DeviceArg {
+    /// The `id` that `raylogi devices` reported, passed unchanged.
+    #[arg(long = "device")]
+    address: String,
+}
+
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false, id = "change")]
+struct BacklightArgs {
+    #[command(flatten)]
+    device: DeviceArg,
+    /// Turn it on when off, off when on.
+    #[arg(long, group = "change")]
+    toggle: bool,
+    /// Turn it on or off.
+    #[arg(long, value_enum, group = "change")]
+    set: Option<Switch>,
+    /// Hold this brightness level (0 is the lowest).
+    #[arg(long, group = "change")]
+    level: Option<u8>,
+    /// Let the ambient-light sensor pick the level.
+    #[arg(long, value_enum, group = "change")]
+    automatic: Option<Switch>,
+}
+
+impl BacklightArgs {
+    fn request(&self) -> BacklightRequest {
+        if let Some(on) = self.set {
+            BacklightRequest::Change(BacklightChange::Enabled(on.is_on()))
+        } else if let Some(level) = self.level {
+            BacklightRequest::Change(BacklightChange::Level(level))
+        } else if let Some(on) = self.automatic {
+            BacklightRequest::Change(BacklightChange::Automatic(on.is_on()))
+        } else {
+            // clap's required group leaves `--toggle` as the only other way here.
+            BacklightRequest::Toggle
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    fn is_on(self) -> bool {
+        matches!(self, Self::On)
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum WheelMode {
+    Ratchet,
+    Free,
+}
+
+impl From<WheelMode> for SmartShiftMode {
+    fn from(mode: WheelMode) -> Self {
+        match mode {
+            WheelMode::Ratchet => Self::Ratchet,
+            WheelMode::Free => Self::Free,
+        }
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -49,6 +165,60 @@ async fn main() -> ExitCode {
     let (json, ok) = match cli.command {
         Command::Devices => render(&devices().await),
         Command::Permission { request } => render(&permission(request).await),
+        Command::Settings(device) => {
+            render(&on_device(&device, |route| async move { settings::read(&route).await }).await)
+        }
+        Command::Dpi { device, set } => render(
+            &on_device(&device, |route| async move {
+                settings::set_dpi(&route, set).await.map(|dpi| Dpi { dpi })
+            })
+            .await,
+        ),
+        Command::Wheel {
+            device,
+            mode,
+            smartshift,
+            threshold,
+        } => {
+            match WheelChange::new(
+                mode.map(SmartShiftMode::from),
+                smartshift.map(Switch::is_on),
+                threshold,
+            ) {
+                Ok(change) => render(
+                    &on_device(&device, |route| async move {
+                        settings::set_wheel(&route, change).await
+                    })
+                    .await,
+                ),
+                Err(error) => render(&Envelope::<()>::error("invalid_value", error.to_string())),
+            }
+        }
+        Command::Scroll { device, inverted } => render(
+            &on_device(&device, |route| async move {
+                settings::set_scroll_inversion(&route, inverted.map(Switch::is_on))
+                    .await
+                    .map(|inverted| Scroll { inverted })
+            })
+            .await,
+        ),
+        Command::FnLock { device, set } => render(
+            &on_device(&device, |route| async move {
+                settings::set_fn_lock(&route, set.map(Switch::is_on))
+                    .await
+                    .map(|fn_lock| FnLock { fn_lock })
+            })
+            .await,
+        ),
+        Command::Backlight(args) => {
+            let request = args.request();
+            render(
+                &on_device(&args.device, |route| async move {
+                    settings::set_backlight(&route, request).await
+                })
+                .await,
+            )
+        }
     };
     println!("{json}");
     if ok {
@@ -82,6 +252,55 @@ async fn devices() -> Envelope<DevicesReport> {
     match openlogi_hid::enumerate().await {
         Ok(inventories) => Envelope::ok(DevicesReport::from_inventories(&inventories, true)),
         Err(error) => Envelope::error("enumeration_failed", error.to_string()),
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Dpi {
+    dpi: u16,
+}
+
+#[derive(Debug, Serialize)]
+struct Scroll {
+    inverted: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct FnLock {
+    fn_lock: bool,
+}
+
+/// Run one device operation, refusing an address `raylogi devices` did not
+/// produce and turning a failure into a coded error envelope.
+async fn on_device<T, F, Fut>(device: &DeviceArg, operation: F) -> Envelope<T>
+where
+    F: FnOnce(DeviceRoute) -> Fut,
+    Fut: Future<Output = Result<T, WriteError>>,
+{
+    let Some(route) = address::decode(&device.address) else {
+        return Envelope::error(
+            "invalid_device",
+            "not a device id from `raylogi devices`".to_string(),
+        );
+    };
+    if !openlogi_hid::permissions::has_access() {
+        return Envelope::error(
+            "input_monitoring_denied",
+            "macOS Input Monitoring is not granted to this process".to_string(),
+        );
+    }
+    match operation(route).await {
+        Ok(data) => Envelope::ok(data),
+        Err(error) => Envelope::error(write_error_code(&error), error.to_string()),
+    }
+}
+
+/// The stable code the extension matches on for a failed device operation.
+fn write_error_code(error: &WriteError) -> &'static str {
+    match error {
+        WriteError::DeviceNotFound | WriteError::DeviceUnreachable { .. } => "device_unreachable",
+        WriteError::FeatureUnsupported { .. } => "unsupported",
+        _ => "write_failed",
     }
 }
 
